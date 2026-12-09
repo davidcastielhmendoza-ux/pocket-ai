@@ -248,7 +248,7 @@
       res = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
       data = await res.json();
     } catch (e) {
-      throw new Error('Network or CORS error. Check the base URL, or the provider may not allow browser requests.');
+      throw new Error('Network error: ' + e.message + ' (URL: ' + url + ')');
     }
     if (!res.ok) {
       const er = data && data.error;
