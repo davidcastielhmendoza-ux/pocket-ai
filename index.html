@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pocket AI</title>
+<style>
+  :root {
+    --bg: #e9eef2;
+    --panel: #f8fafb;
+    --ink: #14283a;
+    --muted: #5b6e7e;
+    --line: #cdd8e0;
+    --me: #14283a;
+    --me-ink: #f8fafb;
+    --accent: #e0a526;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1a24;
+      --panel: #16242f;
+      --ink: #e6edf2;
+      --muted: #8da0af;
+      --line: #263644;
+      --me: #e0a526;
+      --me-ink: #1a1405;
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; justify-content: center;
+  }
+  .app {
+    width: 100%; max-width: 720px; height: 100%;
+    display: flex; flex-direction: column;
+    background: var(--panel);
+    border-left: 1px solid var(--line); border-right: 1px solid var(--line);
+  }
+  header {
+    padding: 14px 18px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  h1 { font-size: 1.15rem; margin: 0; letter-spacing: .01em; }
+  .mode { font-size: .8rem; color: var(--muted); }
+  .mode b { color: var(--ink); }
+  button {
+    font: inherit; cursor: pointer; border-radius: 8px;
+    border: 1px solid var(--line); background: transparent; color: var(--ink);
+    padding: 7px 12px;
+  }
+  button:hover { border-color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  #log { flex: 1; overflow-y: auto; padding: 18px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { max-width: 85%; padding: 10px 14px; border-radius: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .ai { align-self: flex-start; background: var(--bg); border-bottom-left-radius: 4px; }
+  .me { align-self: flex-end; background: var(--me); color: var(--me-ink); border-bottom-right-radius: 4px; }
+  .err { align-self: flex-start; border: 1px solid #c0503c; color: #c0503c; background: transparent; }
+  form { display: flex; gap: 8px; padding: 12px 18px 18px; border-top: 1px solid var(--line); }
+  input[type=text], input[type=password] {
+    flex: 1; font: inherit; color: var(--ink); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  }
+  form button { background: var(--accent); border-color: var(--accent); color: #1a1405; font-weight: 600; }
+  dialog {
+    border: 1px solid var(--line); border-radius: 14px; background: var(--panel); color: var(--ink);
+    padding: 20px; width: min(440px, 92vw);
+  }
+  dialog::backdrop { background: rgba(10, 20, 30, .55); }
+  dialog h2 { margin: 0 0 8px; font-size: 1.05rem; }
+  dialog p { margin: 0 0 12px; color: var(--muted); font-size: .9rem; }
+  dialog input { width: 100%; margin-bottom: 10px; }
+  .row { display: flex; gap: 8px; justify-content: flex-end; }
+  @media (prefers-reduced-motion: no-preference) { .msg { animation: pop .15s ease-out; } }
+  @keyframes pop { from { opacity: 0; transform: translateY(4px); } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div>
+      <h1>Pocket AI</h1>
+      <div class="mode" id="mode"></div>
+    </div>
+    <button id="settingsBtn" type="button">Connect OpenAI</button>
+  </header>
+
+  <div id="log" role="log" aria-live="polite"></div>
+
+  <form id="form" autocomplete="off">
+    <input type="text" id="input" placeholder="Type a message" aria-label="Message" required>
+    <button type="submit">Send</button>
+  </form>
+</div>
+
+<dialog id="dlg">
+  <h2>Connect OpenAI</h2>
+  <p>Paste your own OpenAI API key to get real AI answers. It stays in your browser only, is sent only to api.openai.com, and is never saved to GitHub. Leave it blank to use the built-in offline mode.</p>
+  <input type="password" id="key" placeholder="sk-..." aria-label="OpenAI API key">
+  <input type="text" id="model" aria-label="Model name" value="gpt-4o-mini">
+  <div class="row">
+    <button type="button" id="cancel">Cancel</button>
+    <button type="button" id="save">Save</button>
+  </div>
+</dialog>
+
+<script>
+(() => {
+  const log = document.getElementById('log');
+  const form = document.getElementById('form');
+  const input = document.getElementById('input');
+  const modeEl = document.getElementById('mode');
+  const dlg = document.getElementById('dlg');
+  const keyEl = document.getElementById('key');
+  const modelEl = document.getElementById('model');
+
+  let apiKey = '';          // kept in memory only
+  let model = 'gpt-4o-mini';
+  let userName = '';
+  const history = [];       // for OpenAI mode
+
+  function add(text, cls) {
+    const d = document.createElement('div');
+    d.className = 'msg ' + cls;
+    d.textContent = text;
+    log.appendChild(d);
+    log.scrollTop = log.scrollHeight;
+    return d;
+  }
+
+  function updateMode() {
+    modeEl.innerHTML = apiKey ? 'Mode: <b>OpenAI</b> (' + model + ')' : 'Mode: <b>offline</b> (built-in)';
+  }
+
+  // ---------- Offline brain ----------
+  const jokes = [
+    "Why do programmers prefer dark mode? Because light attracts bugs.",
+    "I would tell you a UDP joke, but you might not get it.",
+    "There are 10 kinds of people: those who understand binary and those who don't."
+  ];
+  const pick = a => a[Math.floor(Math.random() * a.length)];
+
+  function offlineReply(t) {
+    const s = t.trim(), l = s.toLowerCase();
+
+    let m = l.match(/my name is ([a-z' -]{1,30})/) || l.match(/\bi am ([a-z' -]{1,30})$/);
+    if (m) { userName = m[1].trim().replace(/\b\w/g, c => c.toUpperCase()); return `Nice to meet you, ${userName}!`; }
+    if (/what('s| is) my name|who am i/.test(l)) return userName ? `You're ${userName}.` : "You haven't told me yet. Say \"my name is ...\".";
+
+    if (/^(hi|hello|hey|yo|sup)\b/.test(l)) return `Hey${userName ? ' ' + userName : ''}! What's on your mind?`;
+    if (/how are you/.test(l)) return "Running smoothly, thanks. No bugs today (that I know of).";
+    if (/who are you|your name|what are you/.test(l)) return "I'm Pocket AI, a small assistant living in one HTML file. Connect OpenAI (top right) for much smarter answers.";
+    if (/\b(time)\b/.test(l)) return "It's " + new Date().toLocaleTimeString() + ".";
+    if (/\b(date|today|day is it)\b/.test(l)) return "Today is " + new Date().toLocaleDateString(undefined, { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) + ".";
+    if (/joke/.test(l)) return pick(jokes);
+    if (/\b(thanks|thank you)\b/.test(l)) return "You're welcome!";
+    if (/\b(bye|goodbye)\b/.test(l)) return "See you later!";
+    if (/help|what can you do/.test(l)) return "I can chat a little, do math (try \"12 * (3 + 4)\"), tell the time and date, tell jokes, and remember your name. For real conversation, connect OpenAI with your API key.";
+
+    // math: only digits and operators
+    const expr = s.replace(/^(what('s| is)|calculate|calc)\s*/i, '').replace(/[=?]+$/, '').trim();
+    if (/^[\d\s+\-*/().%^]+$/.test(expr) && /\d/.test(expr) && /[+\-*/%^]/.test(expr)) {
+      try {
+        const v = Function('"use strict"; return (' + expr.replace(/\^/g, '**') + ')')();
+        if (typeof v === 'number' && isFinite(v)) return expr + ' = ' + +v.toFixed(10);
+      } catch (e) {}
+      return "I couldn't work that one out. Check the brackets and operators.";
+    }
+
+    return pick([
+      "I'm only a small offline bot, so I don't know that one. Connect OpenAI (top right) to ask anything.",
+      "Not sure about that. Try asking for the time, a joke, or some math, or connect OpenAI for full answers.",
+      "That's beyond my built-in tricks. Add an API key and I can hand it to OpenAI."
+    ]);
+  }
+
+  // ---------- OpenAI mode ----------
+  async function aiReply(text) {
+    history.push({ role: 'user', content: text });
+    const res = await fetch('https://api.openai.com/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'authorization': 'Bearer ' + apiKey
+      },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: 'system', content: 'You are Pocket AI, a friendly, concise assistant inside a small web page. Reply in plain text without markdown.' },
+          ...history
+        ]
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      history.pop();
+      throw new Error((data.error && data.error.message) || ('Request failed (' + res.status + ')'));
+    }
+    const out = data.choices[0].message.content || '';
+    history.push({ role: 'assistant', content: out });
+    return out;
+  }
+
+  // ---------- Events ----------
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = '';
+    add(text, 'me');
+
+    if (!apiKey) {
+      setTimeout(() => add(offlineReply(text), 'ai'), 250);
+      return;
+    }
+    const pending = add('Thinking...', 'ai');
+    try {
+      pending.textContent = await aiReply(text);
+    } catch (err) {
+      pending.remove();
+      add('Could not reach OpenAI: ' + err.message, 'err');
+    }
+    log.scrollTop = log.scrollHeight;
+  });
+
+  document.getElementById('settingsBtn').addEventListener('click', () => { keyEl.value = apiKey; modelEl.value = model; dlg.showModal(); });
+  document.getElementById('cancel').addEventListener('click', () => dlg.close());
+  document.getElementById('save').addEventListener('click', () => {
+    apiKey = keyEl.value.trim();
+    model = modelEl.value.trim() || 'gpt-4o-mini';
+    history.length = 0;
+    dlg.close();
+    updateMode();
+    add(apiKey ? 'Connected to OpenAI. Ask me anything.' : 'Back in offline mode.', 'ai');
+  });
+
+  updateMode();
+  add("Hi, I'm Pocket AI. I work offline right now: try \"what time is it\", \"tell me a joke\", or \"12 * (3 + 4)\". Tap Connect OpenAI for real AI answers.", 'ai');
+  input.focus();
+})();
+</script>
+</body>
+</html>
